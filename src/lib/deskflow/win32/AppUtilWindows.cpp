@@ -152,15 +152,10 @@ std::vector<std::string> AppUtilWindows::getKeyboardLayoutList()
 
 std::string AppUtilWindows::getCurrentLanguageCode()
 {
-  std::string code("", 2);
-
-  auto hklLayout = getCurrentKeyboardLayout();
-  if (hklLayout) {
-    auto localLayoutID = MAKELCID(LOWORD(hklLayout), SORT_DEFAULT);
-    GetLocaleInfoA(localLayoutID, LOCALE_SISO639LANGNAME, &code[0], static_cast<int>(code.size()));
-  }
-
-  return code;
+  // PATCH: keys are relayed using the US-English layout (see MSWindowsHook.cpp),
+  // so report English too. Reporting the active server language makes the client
+  // search that layout first and pick the wrong key for some characters.
+  return "en";
 }
 
 HKL AppUtilWindows::getCurrentKeyboardLayout() const
