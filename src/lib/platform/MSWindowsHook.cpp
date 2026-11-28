@@ -200,6 +200,29 @@ static void keyboardGetState(BYTE keys[MSWindowsHook::kVirtualKeyCount], DWORD v
   g_keyStateValid = true;
 }
 
+// PATCH: translate keys relayed to client screens with the US-English layout,
+// regardless of the layout active on this (server) machine. Without this,
+// a non-Latin server layout (e.g. Thai) sends characters the client cannot type.
+static HKL relayLayout()
+{
+  static const HKL s_us = [] {
+    HKL list[64];
+    const int n = GetKeyboardLayoutList(64, list);
+    for (int i = 0; i < n; ++i) {
+      if (LOWORD(reinterpret_cast<UINT_PTR>(list[i])) == 0x0409) {
+        return list[i];
+      }
+    }
+    return static_cast<HKL>(nullptr);
+  }();
+  return s_us != nullptr ? s_us : GetKeyboardLayout(0);
+}
+
+static int toUnicode(UINT virtKey, UINT scanCode, const BYTE *keys, LPWSTR buf, int size, UINT flags)
+{
+  return ToUnicodeEx(virtKey, scanCode, keys, buf, size, flags, relayLayout());
+}
+
 static WPARAM makeKeyMsg(UINT virtKey, WCHAR wc, bool noAltGr)
 {
   return MAKEWPARAM((WORD)wc, MAKEWORD(virtKey & 0xff, noAltGr ? 1 : 0));
@@ -210,12 +233,12 @@ static void setDeadKey(WCHAR wc[], int size, UINT flags)
   if (g_deadVirtKey != 0) {
     auto virtualKey = static_cast<UINT>(g_deadVirtKey);
     auto scanCode = static_cast<UINT>((g_deadLParam & 0x10ff0000u) >> 16);
-    if (ToUnicode(virtualKey, scanCode, g_deadKeyState, wc, size, flags) >= 2) {
+    if (toUnicode(virtualKey, scanCode, g_deadKeyState, wc, size, flags) >= 2) {
       // If ToUnicode returned >=2, it means that we accidentally removed
       // a double dead key instead of restoring it. Thus, we call
       // ToUnicode again with the same parameters to restore the
       // internal dead key state.
-      ToUnicode(virtualKey, scanCode, g_deadKeyState, wc, size, flags);
+      toUnicode(virtualKey, scanCode, g_deadKeyState, wc, size, flags);
 
       // We need to keep track of this because g_deadVirtKey will be
       // cleared later on; this would cause the dead key release to
@@ -237,7 +260,7 @@ static WPARAM mapKeyDown(
   setDeadKey(wc, 2, flags);
 
   UINT scanCode = ((lParam & 0x10ff0000u) >> 16);
-  int n = ToUnicode((UINT)wParam, scanCode, keys, wc, 2, flags);
+  int n = toUnicode((UINT)wParam, scanCode, keys, wc, 2, flags);
 
   // if mapping failed and ctrl and alt are pressed then try again
   // with both not pressed.  this handles the case where ctrl and
@@ -261,7 +284,7 @@ static WPARAM mapKeyDown(
     keys2[VK_LMENU] = 0;
     keys2[VK_RMENU] = 0;
     keys2[VK_MENU] = 0;
-    n = ToUnicode((UINT)wParam, scanCode, keys2, wc, 2, flags);
+    n = toUnicode((UINT)wParam, scanCode, keys2, wc, 2, flags);
   }
 
   PostThreadMessage(
